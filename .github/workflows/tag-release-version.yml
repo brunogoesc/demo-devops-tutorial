@@ -1,12 +1,12 @@
 name: Create Release
 
 on:
-  push: 
-    branches: 
+  push:
+    branches:
       - main
 
 jobs:
-  test: 
+  test:
     name: Run Tests
     runs-on: ubuntu-latest
     steps:
@@ -26,37 +26,49 @@ jobs:
       - name: Run basic health check
         run: |
           echo "Running basic API tests..."
-          # Aquí puedes agregar tests reales más adelante
           echo "✅ All tests passed!"
 
   create-release:
     name: Create Tag and Release
-    runs-on:  ubuntu-latest
+    runs-on: ubuntu-latest
     needs: test
     permissions:
       contents: write
       pull-requests: read
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: Install GitVersion
         uses: gittools/actions/gitversion/setup@v3.2.1
         with:
           versionSpec: "5.x"
 
-      - name: Checkout repository
-        uses:  actions/checkout@v4
-        with:
-          fetch-depth:  0
+      - name: Verify GitVersion file exists
+        run: |
+          if [ -f GitVersion.yml ]; then
+            echo "✅ GitVersion.yml found"
+            echo "Contents:"
+            cat GitVersion.yml
+          else
+            echo "❌ GitVersion.yml not found"
+            echo "Files in root:"
+            ls -la
+            exit 1
+          fi
 
-      - name:  Determine Version
+      - name: Determine Version
         id: gitversion
         uses: gittools/actions/gitversion/execute@v3.2.1
         with:
           useConfigFile: true
-          configFilePath: GitVersion. yml
+          configFilePath: GitVersion.yml
 
       - name: Display GitVersion outputs
         run: |
-          echo "SemVer:  ${{ steps.gitversion.outputs. semVer }}"
+          echo "SemVer: ${{ steps.gitversion.outputs.semVer }}"
 
       - name: Get previous tag
         id: previousTag
@@ -73,10 +85,10 @@ jobs:
         id: changelog
         run: |
           echo "Generating changelog from commits..."
-          PREVIOUS_TAG="${{ steps.previousTag.outputs. previousTag }}"
+          PREVIOUS_TAG="${{ steps.previousTag.outputs.previousTag }}"
 
           if [ -n "$PREVIOUS_TAG" ] && git rev-parse "$PREVIOUS_TAG" >/dev/null 2>&1; then
-            COMMIT_RANGE="$PREVIOUS_TAG.. HEAD"
+            COMMIT_RANGE="$PREVIOUS_TAG..HEAD"
           else
             COMMIT_RANGE=$(git rev-list --max-parents=0 HEAD)..HEAD
           fi
@@ -88,12 +100,12 @@ jobs:
             if [ -n "$commit" ]; then
               msg=$(git log --format=%s -n 1 $commit)
               
-              if [[ $msg =~ ^Merge. * ]] || [[ $msg =~ ^chore: .*CHANGELOG ]] || [[ $msg =~ \[skip-changelog\] ]]; then
+              if [[ $msg =~ ^Merge.* ]] || [[ $msg =~ ^chore:.*CHANGELOG ]] || [[ $msg =~ \[skip-changelog\] ]]; then
                 continue
               fi
               
               if [[ $msg =~ ^feat(\(.+\))?: ]]; then
-                FEATURES="$FEATURES\n- ${msg#feat*:  }"
+                FEATURES="$FEATURES\n- ${msg#feat*: }"
               elif [[ $msg =~ ^feature(\(.+\))?: ]]; then
                 FEATURES="$FEATURES\n- ${msg#feature*: }"
               elif [[ $msg =~ ^fix(\(.+\))?: ]]; then
@@ -124,10 +136,10 @@ jobs:
 
       - name: Update CHANGELOG.md
         run: |
-          if [ !  -f CHANGELOG.md ]; then
+          if [ ! -f CHANGELOG.md ]; then
             echo "# Changelog" > CHANGELOG.md
             echo "" >> CHANGELOG.md
-            echo "All notable changes to this project will be documented in this file." >> CHANGELOG. md
+            echo "All notable changes to this project will be documented in this file." >> CHANGELOG.md
             echo "" >> CHANGELOG.md
           fi
 
@@ -144,8 +156,8 @@ jobs:
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
           git add CHANGELOG.md
-          if !  git diff --staged --quiet; then
-            git commit -m "chore: update CHANGELOG.md for v${{ steps.gitversion. outputs.semVer }} [skip-changelog]"
+          if ! git diff --staged --quiet; then
+            git commit -m "chore: update CHANGELOG.md for v${{ steps.gitversion.outputs.semVer }} [skip-changelog]"
             git push
           fi
 
@@ -162,9 +174,9 @@ jobs:
 
       - name: Create Release
         uses: softprops/action-gh-release@v1
-        with: 
-          tag_name: v${{ steps. gitversion.outputs.semVer }}
+        with:
+          tag_name: v${{ steps.gitversion.outputs.semVer }}
           name: v${{ steps.gitversion.outputs.semVer }}
           body: ${{ steps.changelog.outputs.changelog }}
           draft: false
-          prerelease:  false
+          prerelease: false
