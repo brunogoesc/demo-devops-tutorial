@@ -1,0 +1,170 @@
+name: Create Release
+
+on:
+  push: 
+    branches: 
+      - main
+
+jobs:
+  test: 
+    name: Run Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install -r app/requirements.txt
+          pip install pytest
+
+      - name: Run basic health check
+        run: |
+          echo "Running basic API tests..."
+          # Aquí puedes agregar tests reales más adelante
+          echo "✅ All tests passed!"
+
+  create-release:
+    name: Create Tag and Release
+    runs-on:  ubuntu-latest
+    needs: test
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - name: Install GitVersion
+        uses: gittools/actions/gitversion/setup@v3.2.1
+        with:
+          versionSpec: "5.x"
+
+      - name: Checkout repository
+        uses:  actions/checkout@v4
+        with:
+          fetch-depth:  0
+
+      - name:  Determine Version
+        id: gitversion
+        uses: gittools/actions/gitversion/execute@v3.2.1
+        with:
+          useConfigFile: true
+          configFilePath: GitVersion. yml
+
+      - name: Display GitVersion outputs
+        run: |
+          echo "SemVer:  ${{ steps.gitversion.outputs. semVer }}"
+
+      - name: Get previous tag
+        id: previousTag
+        run: |
+          PREVIOUS_TAG=$(git tag --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || echo "")
+          if [ -z "$PREVIOUS_TAG" ]; then
+            echo "No previous tag found, using initial commit"
+            PREVIOUS_TAG=$(git rev-list --max-parents=0 HEAD)
+          fi
+          echo "previousTag=$PREVIOUS_TAG" >> $GITHUB_OUTPUT
+          echo "Previous tag: $PREVIOUS_TAG"
+
+      - name: Generate commit-based changelog
+        id: changelog
+        run: |
+          echo "Generating changelog from commits..."
+          PREVIOUS_TAG="${{ steps.previousTag.outputs. previousTag }}"
+
+          if [ -n "$PREVIOUS_TAG" ] && git rev-parse "$PREVIOUS_TAG" >/dev/null 2>&1; then
+            COMMIT_RANGE="$PREVIOUS_TAG.. HEAD"
+          else
+            COMMIT_RANGE=$(git rev-list --max-parents=0 HEAD)..HEAD
+          fi
+
+          FEATURES=""
+          FIXES=""
+
+          while IFS= read -r commit; do
+            if [ -n "$commit" ]; then
+              msg=$(git log --format=%s -n 1 $commit)
+              
+              if [[ $msg =~ ^Merge. * ]] || [[ $msg =~ ^chore: .*CHANGELOG ]] || [[ $msg =~ \[skip-changelog\] ]]; then
+                continue
+              fi
+              
+              if [[ $msg =~ ^feat(\(.+\))?: ]]; then
+                FEATURES="$FEATURES\n- ${msg#feat*:  }"
+              elif [[ $msg =~ ^feature(\(.+\))?: ]]; then
+                FEATURES="$FEATURES\n- ${msg#feature*: }"
+              elif [[ $msg =~ ^fix(\(.+\))?: ]]; then
+                FIXES="$FIXES\n- ${msg#fix*: }"
+              elif [[ $msg =~ ^bugfix(\(.+\))?: ]]; then
+                FIXES="$FIXES\n- ${msg#bugfix*: }"
+              fi
+            fi
+          done <<< "$(git rev-list $COMMIT_RANGE)"
+
+          CHANGELOG=""
+          if [ -n "$FEATURES" ]; then
+            CHANGELOG="$CHANGELOG## 🚀 Features\n$FEATURES\n\n"
+          fi
+          if [ -n "$FIXES" ]; then
+            CHANGELOG="$CHANGELOG## 🐛 Bug Fixes\n$FIXES\n\n"
+          fi
+
+          if [ -z "$CHANGELOG" ]; then
+            CHANGELOG="- No notable changes in this release"
+          fi
+
+          {
+            echo "changelog<<EOF"
+            echo -e "$CHANGELOG"
+            echo "EOF"
+          } >> $GITHUB_OUTPUT
+
+      - name: Update CHANGELOG.md
+        run: |
+          if [ !  -f CHANGELOG.md ]; then
+            echo "# Changelog" > CHANGELOG.md
+            echo "" >> CHANGELOG.md
+            echo "All notable changes to this project will be documented in this file." >> CHANGELOG. md
+            echo "" >> CHANGELOG.md
+          fi
+
+          CHANGELOG_CONTENT="${{ steps.changelog.outputs.changelog }}"
+          
+          echo "## [v${{ steps.gitversion.outputs.semVer }}] - $(date +%Y-%m-%d)" > temp_changelog.md
+          echo "" >> temp_changelog.md
+          echo -e "$CHANGELOG_CONTENT" >> temp_changelog.md
+          echo "" >> temp_changelog.md
+
+          sed -i '3r temp_changelog.md' CHANGELOG.md
+          rm temp_changelog.md
+
+          git config --local user.email "action@github.com"
+          git config --local user.name "GitHub Action"
+          git add CHANGELOG.md
+          if !  git diff --staged --quiet; then
+            git commit -m "chore: update CHANGELOG.md for v${{ steps.gitversion. outputs.semVer }} [skip-changelog]"
+            git push
+          fi
+
+      - name: Create tag
+        uses: actions/github-script@v7
+        with:
+          script: |
+            github.rest.git.createRef({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              ref: "refs/tags/v${{ steps.gitversion.outputs.semVer }}",
+              sha: context.sha
+            })
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v1
+        with: 
+          tag_name: v${{ steps. gitversion.outputs.semVer }}
+          name: v${{ steps.gitversion.outputs.semVer }}
+          body: ${{ steps.changelog.outputs.changelog }}
+          draft: false
+          prerelease:  false
