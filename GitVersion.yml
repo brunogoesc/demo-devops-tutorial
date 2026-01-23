@@ -1,14 +1,7 @@
-mode:  Mainline
+mode: Mainline
 tag-prefix: "[vV]"
-commit-message-incrementing: MergeMessageOnly
+commit-message-incrementing: Enabled
 branches:
-  bugfix: 
-    regex: bugfix? [/-]
-    source-branches:  ["main"]
-    increment:  Patch
-  feature:
-    increment: Minor
-    regex: feature? [/-]
   main:
     is-mainline: true
     increment: Patch
